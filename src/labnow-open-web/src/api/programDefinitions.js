@@ -3,7 +3,7 @@ const PROGRAM_DEFINITIONS = {
   "selkies": {
     displayName: "Linux Desktop",
     link: "/selkies/",
-    description: "Control this Lab’s Linux desktop in your browser over WebRTC.",
+    description: "Control this Lab’s Linux desktop in your browser.",
   },
   "ignis": {
     displayName: "Ignis",

@@ -52,7 +52,7 @@ RUN set -eux && source /opt/utils/script-localize.sh ${PROFILE_LOCALIZE} \
       printf '%s\n' '[program:selkies]' \
         'command=/opt/selkies/docker-entrypoint.sh' \
         'autostart=true' \
-        'environment=SELKIES_ADDR="127.0.0.1",SELKIES_PORT="8080",SELKIES_MODE="webrtc",SELKIES_ENABLE_DUAL_MODE="false"' \
+        'environment=SELKIES_ADDR="127.0.0.1",SELKIES_PORT="8080",SELKIES_ENABLE_DUAL_MODE="false"' \
         >> /etc/supervisord/supervisord.conf; \
     else rm /opt/labnow-open/etc/CaddyRoutes/selkies.caddy; fi) \
  ## cleanup of any temporary or cache files to keep the image size down
@@ -69,11 +69,15 @@ FROM runtime AS gui
 
 # The base entrypoint traces argv, which may contain TURN credentials.
 RUN sed -i '/^set -x$/d' /opt/selkies/docker-entrypoint.sh \
+ && usermod -a -G pulse-access root \
  && apt-get -qq update \
  && apt-get -qq install -y --no-install-recommends xterm \
  && source /opt/utils/script-utils.sh && install__clean
 
-ENV XVFB_SCREEN=1280x720x24
+# The system PulseAudio daemon runs as pulse and owns /run/pulse.
+ENV PULSE_RUNTIME_PATH=/run/pulse \
+    SELKIES_MODE=webrtc \
+    XVFB_SCREEN=1280x720x24
 ENTRYPOINT ["/usr/bin/tini", "-g", "--"]
 CMD ["/bin/bash", "start-supervisord.sh"]
 
