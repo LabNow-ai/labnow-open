@@ -1,6 +1,6 @@
 #!/bin/bash
 if [ "${GITHUB_ACTIONS:-"false"}" != "true" ]; then
-  export CI_PROJECT_BRANCH=$(git branch --show-current)         CI_PROJECT_NAME=LabNow-ai/labnow-open
+  export CI_PROJECT_BRANCH=$(git branch --show-current)         CI_PROJECT_NAME=LabNow/labnow-open
   export REGISTRY_SRC=quay.io REGISTRY_DST=quay.io
   echo "Not running in GitHub Action."
 else
