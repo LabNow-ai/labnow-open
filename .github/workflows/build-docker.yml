@@ -98,10 +98,31 @@ jobs:
             --build-arg "PROFILE_LOCALIZE=default" --build-arg "BASE_IMG=hermes:latest"
           push_image  labnow-open-hermes
 
+  job-gui:
+    name: "labnow-open-gui"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          source ./tool/tool.sh
+          build_image labnow-open-gui latest ./src/labnow-open.Dockerfile \
+            --build-arg "PROFILE_LOCALIZE=default" --build-arg "BASE_IMG=gui-linux"
+          push_image labnow-open-gui
+
+  job-ignis:
+    name: "labnow-open-ignis"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          source ./tool/tool.sh
+          build_image labnow-open-ignis latest ./src/labnow-open.Dockerfile \
+            --build-arg "PROFILE_LOCALIZE=default" --build-arg "BASE_IMG=ignis"
+          push_image labnow-open-ignis
 
   ## Sync all images in this build (listed by "names") to mirror registry.
   job-sync-images:
-    needs: ["job-developer", "job-data-science", "job-openclaw", "job-hermes"]
+    needs: ["job-developer", "job-data-science", "job-openclaw", "job-hermes", "job-gui", "job-ignis"]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -111,7 +132,7 @@ jobs:
         run: |
           source ./tool/tool.sh
           printf '%s' "$AUTH_FILE_CONTENT" > .github/workflows/auth.json && ls -alh ./.github/workflows
-          export IMG_NAMESPACE_SRC=${CI_PROJECT_NAMESPACE} && export REGISTRY_URL=${REGISTRY_DST}
+          export IMG_NAMESPACE_SRC=${IMG_NAMESPACE} && export REGISTRY_URL=${REGISTRY_DST}
           printenv | grep -v 'PATH' > /tmp/docker.env
           docker run --rm --env-file /tmp/docker.env -v $(pwd):/tmp -w /tmp labnow/docker-kit \
             script-sync-image.sh --file-auth=/tmp/.github/workflows/auth.json

@@ -9,18 +9,10 @@ node_modules/
 *.egg-info/
 .ipynb_checkpoints
 *.tsbuildinfo
-llm_assistant/labextension
-# Version file is handled by hatchling
-llm_assistant/_version.py
-rws-fe-env
 
 *.ipynb
 
 *.env
-
-# Integration tests
-ui-tests/test-results/
-ui-tests/playwright-report/
 
 # Created by https://www.gitignore.io/api/python
 # Edit at https://www.gitignore.io/?templates=python
