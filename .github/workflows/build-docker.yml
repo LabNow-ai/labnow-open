@@ -122,7 +122,7 @@ jobs:
 
   ## Sync all images in this build (listed by "names") to mirror registry.
   job-sync-images:
-    needs: ["job-developer", "job-data-science", "job-openclaw", "job-hermes"]
+    needs: ["job-developer", "job-data-science", "job-openclaw", "job-hermes", "job-gui", "job-ignis"]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
