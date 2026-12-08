@@ -1,7 +1,7 @@
 """纯策略测试；原生 FastAPI/Hermes 组合需在固定运行依赖中执行，不以 skip 代替。"""
-from contextlib import nullcontext
-import hashlib
+from contextlib import nullcontext, redirect_stderr
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -322,7 +322,7 @@ class NativeRouteTests(PolicyFixture, unittest.TestCase):
 
 
 class InstallerTests(unittest.TestCase):
-    def test_source_contract_install_repeat_and_mismatch(self):
+    def test_source_contract_install_repeat_and_mismatch_warns(self):
         installer_path = ADAPTER.with_name("install_hermes_guard.py")
         spec = importlib.util.spec_from_file_location("open_guard_installer", installer_path)
         installer = importlib.util.module_from_spec(spec)
@@ -331,19 +331,20 @@ class InstallerTests(unittest.TestCase):
             root = Path(temp)
             (root / "hermes_cli").mkdir()
             target = root / "hermes_cli/web_server.py"
-            raw = b"mount_spa(app)\n"
-            target.write_bytes(raw)
-            dependency = root / "dependency.py"
-            dependency.write_text("# fixture\n")
-            with patch.object(installer, "EXPECTED_WEB_SHA256", hashlib.sha256(raw).hexdigest()), patch.object(installer, "EXPECTED", {"dependency.py": hashlib.sha256(dependency.read_bytes()).hexdigest()}):
-                installer.install(root, ADAPTER)
-                first = target.read_bytes()
-                installer.install(root, ADAPTER)
-                self.assertEqual(first, target.read_bytes())
-                target.write_bytes(first+b"# unknown upgrade\n")
+            target.write_bytes(b"mount_spa(app)\n")
+            installer.install(root, ADAPTER)
+            first = target.read_bytes()
+            installer.install(root, ADAPTER)
+            self.assertEqual(first, target.read_bytes())
+            # 注入点被破坏时先告警再中止，且不改写原文件。
+            broken = first + b"# unknown upgrade\nmount_spa(app)\n"
+            target.write_bytes(broken)
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
                 with self.assertRaises(RuntimeError):
                     installer.install(root, ADAPTER)
-                self.assertEqual(target.read_bytes(), first+b"# unknown upgrade\n")
+            self.assertIn("WARNING:", stderr.getvalue())
+            self.assertEqual(target.read_bytes(), broken)
 
 
 @unittest.skipUnless(native, "固定Hermes源码需在运行镜像核实")
@@ -355,7 +356,7 @@ class NativeSourceInstallTests(unittest.TestCase):
         spec.loader.exec_module(installer)
         import hermes_cli
         real = Path(hermes_cli.__file__).resolve().parents[1]
-        paths = ["hermes_cli/web_server.py", *installer.EXPECTED]
+        paths = ["hermes_cli/web_server.py"]
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             for relative in paths:
@@ -363,8 +364,6 @@ class NativeSourceInstallTests(unittest.TestCase):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes((real / relative).read_bytes())
             installer.install(root, ADAPTER)
-            for relative, digest in installer.EXPECTED.items():
-                self.assertEqual(hashlib.sha256((root / relative).read_bytes()).hexdigest(), digest)
             web = (root / "hermes_cli/web_server.py").read_text()
             self.assertIn(installer.INJECTION, web)
             self.assertEqual((root / "hermes_cli/labnow_web_guard.py").read_bytes(), ADAPTER.read_bytes())

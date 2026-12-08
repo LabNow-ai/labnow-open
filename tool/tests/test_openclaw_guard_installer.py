@@ -1,11 +1,10 @@
-"""安装结构与未知版本拒绝单测；固定镜像源码另行校验。"""
-import hashlib
+"""安装结构与装配失败告警单测；固定镜像源码另行校验。"""
+import contextlib
 import importlib.util
-import json
+import io
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 
 ADAPTER = Path(__file__).resolve().parents[2] / "src/labnow-open-etc/adapters"
 spec = importlib.util.spec_from_file_location("openclaw_guard_installer", ADAPTER / "install_openclaw_guard.py")
@@ -14,45 +13,50 @@ spec.loader.exec_module(installer)
 
 
 class InstallerTests(unittest.TestCase):
-    def test_install_repeat_and_unknown_source_preserved(self):
+    def test_install_repeat_and_structural_mismatch_warns_and_fails(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp); dist = root / "dist"; dist.mkdir()
             target = dist / "secrets-CDMMk0N2.mjs"
-            raw = installer.START + "\n" + installer.END
-            target.write_text(raw)
-            expected = {target.name: hashlib.sha256(raw.encode()).hexdigest()}
-            with patch.object(installer, "EXPECTED", expected):
-                installer.install(root, ADAPTER / "openclaw_web_guard.mjs")
-                first = target.read_bytes(); installer.install(root, ADAPTER / "openclaw_web_guard.mjs")
-                self.assertEqual(first, target.read_bytes())
-                self.assertIn(installer.PATCHED_START, first.decode())
-                self.assertEqual((dist / "labnow_openclaw_guard.mjs").read_bytes(), (ADAPTER / "openclaw_web_guard.mjs").read_bytes())
-                target.write_bytes(first + b"// unknown change\n")
+            target.write_text(installer.START + "\n" + installer.END)
+            installer.install(root, ADAPTER / "openclaw_web_guard.mjs")
+            first = target.read_bytes(); installer.install(root, ADAPTER / "openclaw_web_guard.mjs")
+            self.assertEqual(first, target.read_bytes())
+            self.assertIn(installer.PATCHED_START, first.decode())
+            self.assertEqual((dist / "labnow_openclaw_guard.mjs").read_bytes(), (ADAPTER / "openclaw_web_guard.mjs").read_bytes())
+            # 注入点被破坏时先告警再中止，且不改写原文件。
+            broken = first + installer.START.encode() + b"\n"
+            target.write_bytes(broken)
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
                 with self.assertRaises(RuntimeError): installer.install(root, ADAPTER / "openclaw_web_guard.mjs")
-                self.assertEqual(target.read_bytes(), first + b"// unknown change\n")
+            self.assertIn("WARNING:", stderr.getvalue())
+            self.assertEqual(target.read_bytes(), broken)
 
     def test_foreign_adapter_not_overwritten(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp); dist = root / "dist"; dist.mkdir()
-            raw = installer.START + "\n" + installer.END
-            (dist / "secrets-CDMMk0N2.mjs").write_text(raw)
+            (dist / "secrets-CDMMk0N2.mjs").write_text(installer.START + "\n" + installer.END)
             existing = dist / "labnow_openclaw_guard.mjs"; existing.write_text("foreign")
-            with patch.object(installer, "EXPECTED", {"secrets-CDMMk0N2.mjs": hashlib.sha256(raw.encode()).hexdigest()}):
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
                 with self.assertRaises(RuntimeError): installer.install(root, ADAPTER / "openclaw_web_guard.mjs")
-                self.assertEqual(existing.read_text(), "foreign")
+            self.assertIn("WARNING:", stderr.getvalue())
+            self.assertEqual(existing.read_text(), "foreign")
 
-    def test_fixed_entry_marker_and_package_version_both_required(self):
+    def test_entry_marker_required_and_package_version_relaxed(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp); entry = root / "openclaw"; package = root / "pkg"; package.mkdir()
             (package / "openclaw.mjs").write_text("// fixture")
-            (package / "package.json").write_text(json.dumps({"version": "2026.9.8"}))
-            raw = b"#!/bin/sh\n# cmd-shim-target=pkg/openclaw.mjs\n"; entry.write_bytes(raw)
-            with patch.object(installer, "ENTRY_TARGETS", {hashlib.sha256(raw).hexdigest(): "pkg/openclaw.mjs"}):
-                self.assertEqual(installer.package_for_entry(entry), package)
-                (package / "package.json").write_text('{"version":"unknown"}')
+            # 软件包版本限制已放宽：未知版本仍可定位。
+            (package / "package.json").write_text('{"version":"unknown"}')
+            entry.write_bytes(b"#!/bin/sh\n# cmd-shim-target=pkg/openclaw.mjs\n")
+            self.assertEqual(installer.package_for_entry(entry), package)
+            # 缺少 shim 标记时必须先告警再中止。
+            entry.write_bytes(b"#!/bin/sh\n# no marker\n")
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
                 with self.assertRaises(RuntimeError): installer.package_for_entry(entry)
-                entry.write_bytes(raw + b"# changed\n")
-                with self.assertRaises(RuntimeError): installer.package_for_entry(entry)
+            self.assertIn("WARNING:", stderr.getvalue())
 
 
 if __name__ == "__main__": unittest.main()

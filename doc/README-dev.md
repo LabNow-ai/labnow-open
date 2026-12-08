@@ -138,7 +138,7 @@ python3 -B -m unittest discover -s tool/tests -p 'test_*.py' -v
 
 ## OpenClaw 平台运行身份的管理接口保护
 
-OpenClaw 变体构建时，`install_openclaw_guard.py` 校验实际命令 shim、2026.9.8 软件包和三份原生源码的精确摘要，将 Open 自有保护接入 `secrets.resolve` 的结果出口。固定镜像内全局 CLI 和项目 CLI 两份副本均安装；未知版本或已有不同适配停止构建。原生 Gateway 鉴权、scope、Agent 内部秘密解析和 `secrets.reload` 不替换。
+OpenClaw 变体构建时，`install_openclaw_guard.py` 不再固定上游版本：从实际命令 shim 读取包路径定位软件包，将 Open 自有保护接入 `secrets.resolve` 的结果出口；注入点或替换结果不符合预期时先输出 `WARNING` 再中止构建。固定镜像内全局 CLI 和项目 CLI 两份副本均安装；已有不同适配仍停止构建。原生 Gateway 鉴权、scope、Agent 内部秘密解析和 `secrets.reload` 不替换。
 
 托管启动必须设置仅由可信启动控制的 `LABNOW_RUN_MANAGED=1`，并准备直接父目录 root 所有、无组/其他写权限、非符号链接的两个固定系统文件：
 
@@ -228,7 +228,7 @@ python3 -B -m unittest discover -s tool/tests -v
 ```
 
 Hermes原生镜像使用其CLI实际解释器执行Python入口，并要求所有SDK用例运行、无跳过。
-OpenClaw原生镜像通过已校验的 `install_openclaw_guard.package_for_entry()` 定位真实软件包，
+OpenClaw原生镜像通过 `install_openclaw_guard.package_for_entry()` 按 shim 标记定位真实软件包，
 设置测试变量 `NATIVE_OPENCLAW_PACKAGE_JSON` 为其 `package.json` 后执行Node入口；该变量仅供测试。
 普通开发容器缺少原生依赖时明确跳过，不作为真实调用证据。
 新镜像、原生SDK自动化及配置校验仍不能替代真实Launcher创建、Console签发、模型调用和停止/撤权验收。
