@@ -118,7 +118,7 @@ python3 -B -m unittest discover -s tool/tests -p 'test_*.py' -v
 
 ## Hermes 平台运行身份的网页保护
 
-`src/labnow-open-etc/adapters/` 是 Open 自有适配层。Hermes 变体构建时，安装器先核对六份固定原生源码的 SHA-256 和路由装配 AST，再将保护接入原生网页路由；未知版本停止构建，不静默跳过。其他变体没有 `hermes` 命令时不安装此适配。它不新增服务、数据库或公开 API，不修改原生 Agent 的秘密读取与刷新函数。
+`src/labnow-open-etc/adapters/` 是 Open 自有适配层。Hermes 变体构建时，安装器按 AST 与注入点结构将保护接入原生网页路由，并按实际 workspace 依赖构建前缀兼容前端；注入结构不匹配时先输出 `WARNING` 再中止构建，不静默跳过。其他变体没有 `hermes` 命令时不安装此适配。它不新增服务、数据库或公开 API，不修改原生 Agent 的秘密读取与刷新函数。
 
 普通 Lab 没有系统策略、固定管理员秘密源中也没有平台运行变量时，保持原路由响应。托管启动必须准备只读系统文件 `/etc/labnow/managed-identity.json`：
 
@@ -257,7 +257,7 @@ Hermes固定原生CLI还要求 `prompt_toolkit==3.0.52`；它与OpenAI SDK一样
 
 固定制品的ChatSidebar状态订阅会立即回放上一代状态。历史切换主动清理连接后，旧closed回放会安排新的退避重试；成功open若不清该定时器，便反复拆除健康连接。Open通过既有Vite构建配置的`hermes_sidecar_reconnect.mjs`加载适配，仅忽略订阅时的初始状态回放，并在成功open时取消尚未执行的重试；真实断连、五次上限及卸载收尾保留。
 
-适配校验完整上游ChatSidebar源码SHA-256，未知版本停止构建，不静默跳过。只在构建模块加载时变换代码，上游源文件不修改、不维护Hermes源码副本；普通Lab与平台托管Lab使用同一连接生命周期，不改变鉴权、运行身份、模型调用或历史聊天内容。
+适配在上游已合入同语义重连修复时保持原样，对旧版源码按结构在构建模块加载时注入，未知结构输出 `WARNING` 并停止构建，不静默跳过。上游源文件不修改、不维护Hermes源码副本；普通Lab与平台托管Lab使用同一连接生命周期，不改变鉴权、运行身份、模型调用或历史聊天内容。
 
 在包含固定Hermes依赖的隔离验证制品中，先执行已有`build_hermes_web.py`，再执行：
 

@@ -1,27 +1,29 @@
 """在原生OpenClaw入口和源码上安装自有管理接口保护；不固定上游版本，装配失败必须中止构建。"""
 from pathlib import Path
+import re
 import shutil
 import sys
 
-# 放宽版本限制：不再核对命令入口、依赖与软件包版本的固定摘要/版本号。
-# import hashlib
-# import json
-# ENTRY_TARGETS = {
-#     "25df56532827d328d582660a146fc9bf7356ba5fe93ba6f664e44effffafb305": "../.pnpm/openclaw@2026.9.8/node_modules/openclaw/openclaw.mjs",
-#     "4baae9a30d58ce2bfbc00cb9192dcb5e84f4a07df661e9381a6ab5e362f3fd08": "/opt/node/pnpm/global/v11/926ea0a51a5e60b563a5c9f5e53c1fda01ec614676ee4355740d8c425a806cdb/node_modules/openclaw/openclaw.mjs",
-# }
-# EXPECTED = {
-#     "secrets-CDMMk0N2.mjs": "4194d33456200c37ebe49ce7701f2e0915f3f7f054cdb9e98f6337b65a9313fd",
-#     "runtime-state-I0A0iuwu.mjs": "d1f4b6e8c3b8c22beff5c2910f9afa52dfeee25020c919bdeb076616778888f3",
-#     "types.secrets-BXEuin38.mjs": "4aff25056315741a510cbeef35251dbbad45db131656c5c78db51ce4398f3826",
-# }
-IMPORT = ('import { wrapSecretsHandlers as _labnowWrapSecretsHandlers } from "./labnow_openclaw_guard.mjs";\n'
-          'import { a as _labnowCoerceSecretRef } from "./types.secrets-BXEuin38.mjs";\n')
-START = "function createSecretsHandlers(params) {\n\treturn {"
-PATCHED_START = "function createSecretsHandlers(params) {\n\treturn _labnowWrapSecretsHandlers({"
-END = "\t};\n}\n//#endregion\nexport { createSecretStoreWriteService, createSecretsHandlers };"
-PATCHED_END = ("\t}, { snapshot: getActiveSecretsRuntimeSnapshotState, coerceRef: _labnowCoerceSecretRef });\n"
-               "}\n//#endregion\nexport { createSecretStoreWriteService, createSecretsHandlers };")
+WRAP_IMPORT = 'import { wrapSecretsHandlers as _labnowWrapSecretsHandlers } from "./labnow_openclaw_guard.mjs";\n'
+COERCE_IMPORT_RE = re.compile(
+    r'^import \{ [A-Za-z_$][\w$]* as _labnowCoerceSecretRef \} from "\./types\.secrets-[^"]+\.mjs";\n'
+)
+EXPORT_BLOCK_RE = re.compile(r"export\s*\{([^}]+)\}\s*;?")
+ORIGINAL_FN = "function createSecretsHandlers("
+PATCHED_FN = "function _labnowOriginalCreateSecretsHandlers("
+WRAPPER = (
+    "\nfunction createSecretsHandlers(params) { "
+    "return _labnowWrapSecretsHandlers(_labnowOriginalCreateSecretsHandlers(params), "
+    "{ snapshot: getActiveSecretsRuntimeSnapshotState, coerceRef: _labnowCoerceSecretRef }); }\n"
+)
+# 兼容早期按函数体起止替换的旧补丁回退，保证重复安装幂等。
+LEGACY_START = "function createSecretsHandlers(params) {\n\treturn {"
+LEGACY_PATCHED_START = "function createSecretsHandlers(params) {\n\treturn _labnowWrapSecretsHandlers({"
+LEGACY_END = "\t};\n}\n//#endregion\nexport { createSecretStoreWriteService, createSecretsHandlers };"
+LEGACY_PATCHED_END = (
+    "\t}, { snapshot: getActiveSecretsRuntimeSnapshotState, coerceRef: _labnowCoerceSecretRef });\n"
+    "}\n//#endregion\nexport { createSecretStoreWriteService, createSecretsHandlers };"
+)
 
 
 def _fail(message):
@@ -37,10 +39,6 @@ def package_for_entry(entry):
         last = raw.decode().splitlines()[-1]
     except (OSError, UnicodeDecodeError, IndexError) as error:
         _fail(f"无法读取 OpenClaw 命令入口 {entry}：{error}")
-    # 入口摘要与软件包版本核对已放宽，改为直接读取 shim 自带的包路径标记。
-    # target = ENTRY_TARGETS.get(hashlib.sha256(raw).hexdigest())
-    # if target is None or last != "# cmd-shim-target=" + target:
-    #     raise RuntimeError("OpenClaw命令入口版本不匹配，停止安装。")
     prefix = "# cmd-shim-target="
     if not last.startswith(prefix):
         _fail(f"OpenClaw 命令入口 {entry} 缺少 {prefix} 标记，无法定位软件包根目录。")
@@ -49,29 +47,97 @@ def package_for_entry(entry):
         root = (entry.parent / target).resolve(strict=True).parent
     except OSError as error:
         _fail(f"OpenClaw 软件包路径不可用 {target}：{error}")
-    # if json.loads((root / "package.json").read_text()).get("version") != "2026.9.8":
-    #     raise RuntimeError("OpenClaw软件包版本不匹配，停止安装。")
     return root
 
 
+def _restore(source):
+    restored = source
+    if restored.startswith(WRAP_IMPORT):
+        restored = restored.removeprefix(WRAP_IMPORT)
+    match = COERCE_IMPORT_RE.match(restored)
+    if match:
+        restored = restored[match.end():]
+    restored = (
+        restored.replace(WRAPPER, "")
+        .replace(PATCHED_FN, ORIGINAL_FN)
+        .replace(LEGACY_PATCHED_START, LEGACY_START)
+        .replace(LEGACY_PATCHED_END, LEGACY_END)
+    )
+    return restored
+
+
+def _exports_symbol(text, symbol):
+    return any(
+        part.strip().split()[0] == symbol or part.strip().endswith(f" as {symbol}")
+        for match in EXPORT_BLOCK_RE.finditer(text)
+        for part in match.group(1).split(",")
+        if part.strip()
+    )
+
+
+def _find_secrets_target(dist):
+    candidates = []
+    for path in sorted(dist.glob("secrets-*.mjs")):
+        try:
+            text = path.read_text()
+        except (OSError, UnicodeDecodeError) as error:
+            _fail(f"无法读取 OpenClaw 候选模块 {path}：{error}")
+        restored = _restore(text)
+        if ORIGINAL_FN in restored and _exports_symbol(restored, "createSecretsHandlers"):
+            candidates.append((path, text, restored))
+    if len(candidates) != 1:
+        _fail(f"OpenClaw 秘密接口模块定位失败：在 {dist} 中匹配到 {len(candidates)} 个候选。")
+    return candidates[0]
+
+
+def _resolve_coerce_import(dist):
+    candidates = sorted(dist.glob("types.secrets-*.mjs"))
+    # 优先绑定定义 coerceSecretRef 的实现分块，其次接受再导出分块。
+    ordered = sorted(
+        candidates,
+        key=lambda p: (0 if "function coerceSecretRef(" in p.read_text(errors="ignore") else 1, p.name),
+    )
+    for path in ordered:
+        try:
+            text = path.read_text()
+        except (OSError, UnicodeDecodeError) as error:
+            _fail(f"无法读取 OpenClaw SecretRef 类型模块 {path}：{error}")
+        for match in EXPORT_BLOCK_RE.finditer(text):
+            for raw_item in match.group(1).split(","):
+                item = raw_item.strip()
+                alias = re.fullmatch(r"coerceSecretRef\s+as\s+([A-Za-z_$][\w$]*)", item)
+                if alias:
+                    return f'import {{ {alias.group(1)} as _labnowCoerceSecretRef }} from "./{path.name}";\n'
+                if item == "coerceSecretRef":
+                    return f'import {{ coerceSecretRef as _labnowCoerceSecretRef }} from "./{path.name}";\n'
+    _fail(f"OpenClaw SecretRef 解析函数定位失败：在 {dist} 中未找到导出 coerceSecretRef 的 types.secrets-*.mjs。")
+
+
 def install(root, adapter):
-    dist = root / "dist"
-    target = dist / "secrets-CDMMk0N2.mjs"
-    try:
-        source = target.read_text()
-    except (OSError, UnicodeDecodeError) as error:
-        _fail(f"无法读取 OpenClaw 秘密接口源码 {target}：{error}")
-    restored = source.removeprefix(IMPORT).replace(PATCHED_START, START).replace(PATCHED_END, END)
-    # 源码与依赖摘要核对已放宽。
-    # if hashlib.sha256(restored.encode()).hexdigest() != EXPECTED[target.name]:
-    #     raise RuntimeError("OpenClaw秘密接口源码版本不匹配，停止安装。")
-    # for name, digest in EXPECTED.items():
-    #     if name != target.name and hashlib.sha256((dist / name).read_bytes()).hexdigest() != digest:
-    #         raise RuntimeError("OpenClaw秘密接口依赖版本不匹配，停止安装。")
-    if restored.count(START) != 1 or restored.count(END) != 1:
-        _fail(f"OpenClaw 秘密接口装配结构不匹配：START {restored.count(START)} 处，END {restored.count(END)} 处。")
-    patched = IMPORT + restored.replace(START, PATCHED_START).replace(END, PATCHED_END)
-    if patched.count(PATCHED_START) != 1 or patched.count(PATCHED_END) != 1:
+    dist = Path(root) / "dist"
+    if not dist.is_dir():
+        _fail(f"OpenClaw 构建目录不存在：{dist}")
+    target, _raw_source, restored = _find_secrets_target(dist)
+    coerce_import = _resolve_coerce_import(dist)
+    if "getActiveSecretsRuntimeSnapshotState" not in restored:
+        _fail(f"OpenClaw 秘密接口缺少活跃快照引用：{target}")
+    export_matches = [
+        match
+        for match in EXPORT_BLOCK_RE.finditer(restored)
+        if any(
+            part.strip() == "createSecretsHandlers" or part.strip().endswith(" as createSecretsHandlers")
+            for part in match.group(1).split(",")
+        )
+    ]
+    if restored.count(ORIGINAL_FN) != 1 or len(export_matches) != 1:
+        _fail(
+            f"OpenClaw 秘密接口装配结构不匹配：函数声明 {restored.count(ORIGINAL_FN)} 处，"
+            f"导出块 {len(export_matches)} 处。"
+        )
+    export_start = export_matches[0].start()
+    renamed = restored[:export_start].replace(ORIGINAL_FN, PATCHED_FN, 1)
+    patched = WRAP_IMPORT + coerce_import + renamed + WRAPPER + restored[export_start:]
+    if patched.count(PATCHED_FN) != 1 or patched.count(WRAPPER) != 1:
         _fail("OpenClaw 秘密接口替换未按预期生效。")
     dest = dist / "labnow_openclaw_guard.mjs"
     raw = adapter.read_bytes()

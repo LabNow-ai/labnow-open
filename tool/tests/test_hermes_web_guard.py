@@ -346,6 +346,47 @@ class InstallerTests(unittest.TestCase):
             self.assertIn("WARNING:", stderr.getvalue())
             self.assertEqual(target.read_bytes(), broken)
 
+    def test_build_hermes_web_locates_monorepo_vite_and_preserves_favicon(self):
+        builder_path = ADAPTER.with_name("build_hermes_web.py")
+        spec = importlib.util.spec_from_file_location("open_hermes_web_builder", builder_path)
+        builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(builder)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            vite = root / "web/node_modules/vite/bin"
+            vite.mkdir(parents=True)
+            (vite.parent / "package.json").write_text('{"name":"vite","version":"8.3.4"}')
+            (vite / "vite.js").write_text("// stub")
+            (root / "web/vite.config.ts").write_text(
+                'import { defineConfig } from "vite"; export default defineConfig({ build: { outDir: "../hermes_cli/web_dist" } });'
+            )
+            dist = root / "hermes_cli/web_dist"
+            dist.mkdir(parents=True)
+            (dist / "favicon.ico").write_bytes(b"ICON")
+            calls = []
+
+            def fake_run(cmd, cwd, check):
+                calls.append((cmd, cwd, check))
+                shutil.rmtree(dist)
+                dist.mkdir(parents=True)
+                (dist / "index.html").write_text("<!doctype html>")
+
+            import shutil
+            with patch.object(builder.subprocess, "run", side_effect=fake_run):
+                builder.build(root)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual((dist / "favicon.ico").read_bytes(), b"ICON")
+            self.assertTrue((root / "web/labnow.vite.config.mjs").is_file())
+            self.assertTrue((root / "web/labnow.sidecar-reconnect.mjs").is_file())
+
+            # 非法前端配置结构先告警再中止。
+            (root / "web/vite.config.ts").write_text("export default {};")
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
+                with self.assertRaises(RuntimeError):
+                    builder.build(root)
+            self.assertIn("WARNING:", stderr.getvalue())
+
 
 @unittest.skipUnless(native, "固定Hermes源码需在运行镜像核实")
 class NativeSourceInstallTests(unittest.TestCase):

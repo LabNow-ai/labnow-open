@@ -1,10 +1,14 @@
 /** 在固定 Hermes 镜像中加载实际 Vite 配置，核对懒加载URL与原生改写的分工。 */
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import vm from 'node:vm';
 import { pathToFileURL } from 'node:url';
 
 const root = process.env.HERMES_SOURCE_ROOT || '/opt/hermes';
-const { loadConfigFromFile } = await import(pathToFileURL(root + '/node_modules/vite/dist/node/index.js'));
+const viteIndex = existsSync(root + '/web/node_modules/vite/dist/node/index.js')
+  ? root + '/web/node_modules/vite/dist/node/index.js'
+  : root + '/node_modules/vite/dist/node/index.js';
+const { loadConfigFromFile } = await import(pathToFileURL(viteIndex));
 const loaded = await loadConfigFromFile({ command: 'build', mode: 'production' }, root + '/web/labnow.vite.config.mjs', root + '/web');
 const render = loaded.config.experimental.renderBuiltUrl;
 let cases = 0;

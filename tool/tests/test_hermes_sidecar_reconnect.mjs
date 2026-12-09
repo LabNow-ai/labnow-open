@@ -24,8 +24,11 @@ import { sidecarReconnectPlugin } from './labnow.sidecar-reconnect.mjs';
 export default mergeConfig(upstream, { plugins: ${baseline ? "[]" : "[sidecarReconnectPlugin()]"} });
 `,
   );
+  const vitestCli = existsSync(root + "/web/node_modules/vitest/vitest.mjs")
+    ? root + "/web/node_modules/vitest/vitest.mjs"
+    : root + "/node_modules/vitest/vitest.mjs";
   const args = [
-    root + "/node_modules/vitest/vitest.mjs",
+    vitestCli,
     "run",
     "--config",
     config,
