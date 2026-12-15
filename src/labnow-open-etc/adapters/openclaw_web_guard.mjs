@@ -27,14 +27,33 @@ export function isReadOnlyDirectoryMount(fd, directory) {
   return mountpoint === fs.realpathSync(directory) && fields[5].split(",").includes("ro");
 }
 
-function stableFile(file, limit, { uid = 0, verifyDirectory } = {}) {
+/** 只读挂载点内只接受 kubelet AtomicWriter 的两级链接，调用方还须核对文件挂载。 */
+export function openSecretFile(file, verifyDirectory) {
+  const directory = path.dirname(file), name = path.basename(file);
+  const fd = fs.openSync(directory, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+  try {
+    const parent = fs.fstatSync(fd);
+    if (parent.uid !== 0 || !verifyDirectory(fd, directory)) fail();
+    if (fs.readlinkSync(file) !== `..data/${name}`) fail();
+    const stamp = fs.readlinkSync(path.join(directory, "..data"));
+    if (!/^\.\.\d{4}(?:_\d{2}){5}\.\d+$/.test(stamp)) fail();
+    const generation = path.join(directory, stamp), current = fs.lstatSync(generation);
+    if (!current.isDirectory() || current.isSymbolicLink() || current.uid !== 0 || (current.mode & 0o022) || current.dev !== parent.dev) fail();
+    return fs.openSync(path.join(generation, name), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  } finally { fs.closeSync(fd); }
+}
+
+function stableFile(file, limit, { uid = 0, verifyDirectory, verifyPolicyMount = isReadOnlyDirectoryMount } = {}) {
   const parent = fs.lstatSync(path.dirname(file));
-  if (!parent.isDirectory() || parent.isSymbolicLink() || parent.uid !== 0 || (parent.mode & 0o022)) fail();
-  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  if (!parent.isDirectory() || parent.isSymbolicLink() || parent.uid !== 0) fail();
+  const projected = parent.mode & 0o022;
+  const fd = projected ? openSecretFile(file, verifyDirectory ?? verifyPolicyMount)
+    : fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
   try {
     const before = fs.fstatSync(fd);
     if (!before.isFile() || before.uid !== uid || (before.mode & 0o022) || before.size > limit) fail();
     if (verifyDirectory && ((before.mode & 0o077) || !verifyDirectory(fd, path.dirname(file)))) fail();
+    if (projected && !verifyDirectory && !verifyPolicyMount(fd, path.dirname(file))) fail();
     const buffer = Buffer.alloc(limit + 1);
     let size = 0, n;
     while ((n = fs.readSync(fd, buffer, size, buffer.length - size, null)) > 0) {
@@ -57,7 +76,7 @@ export function createPolicyReader({ policyFile = POLICY, credentialsFile = CRED
         return null;
       }
       seen = true;
-      const policyBytes = stableFile(policyFile, 16 * 1024);
+      const policyBytes = stableFile(policyFile, 16 * 1024, { verifyPolicyMount: verifyDirectory });
       const policy = JSON.parse(policyBytes.toString("utf8"));
       if (!policy || Array.isArray(policy) || Object.keys(policy).sort().join() !== "protected_env,version" || policy.version !== 1) fail();
       const names = policy.protected_env;

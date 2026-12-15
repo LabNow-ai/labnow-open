@@ -47,6 +47,31 @@ def _readonly_mount(fd, directory):
     return False
 
 
+def _open_secret_file(path, verify_mount):
+    # 只读挂载点内只接受 kubelet AtomicWriter 的两级链接。
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    directory = os.open(path.parent, flags)
+    try:
+        parent = os.fstat(directory)
+        if parent.st_uid != 0 or not verify_mount(directory, path.parent):
+            raise WorkspaceTransportError()
+        if os.readlink(path.name, dir_fd=directory) != "..data/" + path.name:
+            raise WorkspaceTransportError()
+        stamp = os.readlink("..data", dir_fd=directory)
+        if not re.fullmatch(r"\.\.\d{4}(?:_\d{2}){5}\.\d+", stamp, re.ASCII):
+            raise WorkspaceTransportError()
+        generation = os.open(stamp, flags, dir_fd=directory)
+        try:
+            current = os.fstat(generation)
+            if current.st_uid != 0 or current.st_mode & 0o022 or current.st_dev != parent.st_dev:
+                raise WorkspaceTransportError()
+            return os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=generation)
+        finally:
+            os.close(generation)
+    finally:
+        os.close(directory)
+
+
 @dataclass(frozen=True)
 class Snapshot:
     token: str = field(repr=False)
@@ -65,10 +90,16 @@ class WorkspaceSource:
 
     def _read(self, name, *, secret=False):
         path = self.directory / name
-        parent = path.parent.lstat()
-        if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != 0 or parent.st_mode & 0o022:
-            raise WorkspaceTransportError()
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+        try:
+            parent = path.parent.lstat()
+            if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != 0:
+                raise WorkspaceTransportError()
+            if parent.st_mode & 0o022:
+                fd = _open_secret_file(path, self.verify_mount)
+            else:
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+        except Exception:
+            raise WorkspaceTransportError() from None
         with os.fdopen(fd, "rb") as stream:
             before = os.fstat(stream.fileno())
             if (not stat.S_ISREG(before.st_mode) or before.st_uid != (os.geteuid() if secret else 0)

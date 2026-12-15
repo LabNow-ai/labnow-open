@@ -25,16 +25,60 @@ class GuardFailure(Exception):
         super().__init__({503: "平台身份网页保护配置不可用。", 403: "该网页操作涉及受管运行身份。", 413: "网页配置或响应超过保护上限。", 400: "网页配置参数不合法。"}[status])
 
 
-def _trusted_read(path: Path, limit: int) -> bytes:
-    """只读同一描述符；策略及其直接目录必须由 root 控制，禁止符号链接。"""
+def _readonly_mount(fd, directory):
+    info = Path("/proc/self/fdinfo/" + str(fd)).read_text()
+    found = re.search(r"^mnt_id:\s*(\d+)$", info, re.M)
+    if not found:
+        return False
+    for row in Path("/proc/self/mountinfo").read_text().splitlines():
+        fields = row.split(" ")
+        if fields[0] == found[1]:
+            mountpoint = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), fields[4])
+            return mountpoint == str(directory.resolve()) and "ro" in fields[5].split(",")
+    return False
+
+
+def _open_secret_file(path, verify_mount):
+    # 只读挂载点内只接受 kubelet AtomicWriter 的两级链接。
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    directory = os.open(path.parent, flags)
+    try:
+        parent = os.fstat(directory)
+        if parent.st_uid != 0 or not verify_mount(directory, path.parent):
+            raise GuardFailure()
+        if os.readlink(path.name, dir_fd=directory) != "..data/" + path.name:
+            raise GuardFailure()
+        stamp = os.readlink("..data", dir_fd=directory)
+        if not re.fullmatch(r"\.\.\d{4}(?:_\d{2}){5}\.\d+", stamp, re.ASCII):
+            raise GuardFailure()
+        generation = os.open(stamp, flags, dir_fd=directory)
+        try:
+            current = os.fstat(generation)
+            if current.st_uid != 0 or current.st_mode & 0o022 or current.st_dev != parent.st_dev:
+                raise GuardFailure()
+            return os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=generation)
+        finally:
+            os.close(generation)
+    finally:
+        os.close(directory)
+
+
+def _trusted_read(path: Path, limit: int, *, verify_mount=_readonly_mount) -> bytes:
+    """只读同一描述符；仅只读 Secret 卷允许固定形态的链接。"""
     try:
         parent = path.parent.lstat()
-        if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != 0 or parent.st_mode & 0o022:
+        if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != 0:
             raise GuardFailure()
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        projected = parent.st_mode & 0o022
+        if projected:
+            fd = _open_secret_file(path, verify_mount)
+        else:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
         with os.fdopen(fd, "rb") as stream:
             before = os.fstat(stream.fileno())
             if not stat.S_ISREG(before.st_mode) or before.st_uid != 0 or before.st_mode & 0o022 or before.st_size > limit:
+                raise GuardFailure()
+            if projected and not verify_mount(stream.fileno(), path.parent):
                 raise GuardFailure()
             data = stream.read(limit + 1)
             after = os.fstat(stream.fileno())
