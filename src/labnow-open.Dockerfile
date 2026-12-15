@@ -48,7 +48,7 @@ RUN set -eux && source /opt/utils/script-localize.sh ${PROFILE_LOCALIZE} \
  && (type rserver      && printf "[program:rserver]\ncommand=/usr/local/bin/start-rserver.sh\n"     >> /etc/supervisord/supervisord.conf || rm -f /opt/labnow-open/etc/CaddyRoutes/rserver.caddy  ) \
  && (type shiny-server && printf "[program:rshiny]\ncommand=/usr/local/bin/start-shiny-server.sh\n" >> /etc/supervisord/supervisord.conf || rm -f /opt/labnow-open/etc/CaddyRoutes/shiny.caddy    ) \
  && (type openclaw     && printf "[program:openclaw]\ncommand=/usr/local/bin/start-openclaw.sh\n"   >> /etc/supervisord/supervisord.conf || rm -f /opt/labnow-open/etc/CaddyRoutes/openclaw.caddy ) \
- && (type hermes       && echo "Skipping configure supervisord for hermes as already processed..."                                       || rm -f /opt/labnow-open/etc/CaddyRoutes/hermes.caddy   ) \
+ && (type hermes       && printf "[program:hermes]\ncommand=/usr/local/bin/start-hermes.sh\n"       >> /etc/supervisord/supervisord.conf || rm -f /opt/labnow-open/etc/CaddyRoutes/hermes.caddy   ) \
  && (type selkies      && printf '[program:selkies]\ncommand=/opt/selkies/docker-entrypoint.sh\nautostart=true\n' >> /etc/supervisord/supervisord.conf || rm -f /opt/labnow-open/etc/CaddyRoutes/selkies.caddy) \
  && ([ -x /opt/ignis/start-ignis.sh ] && printf '\n[program:ignis]\ncommand=/opt/ignis/start-ignis.sh\n' >> /etc/supervisord/supervisord.conf || rm -f /opt/labnow-open/etc/CaddyRoutes/ignis.caddy) \
  ## cleanup of any temporary or cache files to keep the image size down
