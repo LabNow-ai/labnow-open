@@ -1,7 +1,7 @@
 /** Open自有发送适配；原生SDK持有静态标记，发送前读取系统短期身份。 */
 import fs from "node:fs";
 import path from "node:path";
-import { createPolicyReader, isReadOnlyDirectoryMount } from "./openclaw_web_guard.mjs";
+import { createPolicyReader, isReadOnlyDirectoryMount, openSecretFile } from "./openclaw_web_guard.mjs";
 
 export const SENTINEL = "labnow-runtime";
 const HEADER = Buffer.from(JSON.stringify({ alg: "HS256", typ: "labnow-run+jwt", v: 1 })).toString("base64url") + ".";
@@ -9,21 +9,25 @@ const MODEL = "labnow-managed";
 const DESCRIPTOR = "/etc/labnow/workspace-model.json";
 const fail = () => { throw new Error("平台模型运行身份或固定传输入口不可用。"); };
 
-function descriptor(file) {
-  const parent = fs.lstatSync(path.dirname(file));
-  if (!parent.isDirectory() || parent.isSymbolicLink() || parent.uid !== 0 || (parent.mode & 0o022)) fail();
-  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+function descriptor(file, verifyDirectory) {
+  let fd;
   try {
+    const parent = fs.lstatSync(path.dirname(file));
+    if (!parent.isDirectory() || parent.isSymbolicLink() || parent.uid !== 0) fail();
+    fd = (parent.mode & 0o022) ? openSecretFile(file, verifyDirectory)
+      : fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     const before = fs.fstatSync(fd);
-    if (!before.isFile() || before.uid !== 0 || before.mode & 0o022 || before.size > 16384 || !isReadOnlyDirectoryMount(fd, path.dirname(file))) fail();
+    if (!before.isFile() || before.uid !== 0 || before.mode & 0o022 || before.size > 16384 || !verifyDirectory(fd, path.dirname(file))) fail();
     const encoded = fs.readFileSync(fd);
     const after = fs.fstatSync(fd);
     if (["ino", "size", "mtimeMs", "ctimeMs"].some(key => before[key] !== after[key])) fail();
     return { value: JSON.parse(encoded.toString("utf8")), encoded };
-  } finally { fs.closeSync(fd); }
+  } catch { fail(); }
+  finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 
-export function createWorkspaceSource({ policy = createPolicyReader(), readDescriptor = () => descriptor(DESCRIPTOR), now = () => Math.floor(Date.now() / 1000) } = {}) {
+export function createWorkspaceSource({ policy = createPolicyReader(), descriptorFile = DESCRIPTOR, verifyDirectory = isReadOnlyDirectoryMount,
+  readDescriptor = () => descriptor(descriptorFile, verifyDirectory), now = () => Math.floor(Date.now() / 1000) } = {}) {
   return Object.freeze({ read() {
     const before = policy.read(true), metadata = readDescriptor(), value = metadata.value;
     if (!before || before.names.join() !== "LABNOW_RUN_TOKEN" || before.values.length !== 1 ||
