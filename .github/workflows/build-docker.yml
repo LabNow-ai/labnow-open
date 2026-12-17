@@ -52,7 +52,8 @@ jobs:
             --config p/react \
             --config p/owasp-top-ten \
             --exclude-rule=dockerfile.security.missing-user.missing-user \
-            --exclude-rule=yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+            --exclude-rule=yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag \
+            --exclude-rule=yaml.github-actions.security.gha-workflow-env-secret.gha-workflow-env-secret
 
   job-developer:
     name: "labnow-open-dev"

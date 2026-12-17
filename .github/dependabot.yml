@@ -5,7 +5,9 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-      day: "sunday"
+      day: "saturday"
+    cooldown:
+      default-days: 7
     groups:
       all-github-actions:
         patterns:
@@ -15,7 +17,9 @@ updates:
     directory: "/src"
     schedule:
       interval: "weekly"
-      day: "sunday"
+      day: "saturday"
+    cooldown:
+      default-days: 7
     groups:
       all-docker:
         patterns:
@@ -25,7 +29,7 @@ updates:
     directory: "/src/labnow-open-web"
     schedule:
       interval: "weekly"
-      day: "sunday"
+      day: "saturday"
     cooldown:
       default-days: 7
     groups:
