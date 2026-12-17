@@ -3,11 +3,13 @@ const PROGRAM_DEFINITIONS = {
   "selkies": {
     displayName: "Linux Desktop",
     link: "/selkies/",
-    description: "Control this Lab’s Linux desktop in your browser.",
+    logo: "logo-selkies.svg",
+    description: "Control this Lab’s Linux desktop (including Chromium browser) in your browser.",
   },
   "ignis": {
-    displayName: "Ignis",
+    displayName: "Obsidian",
     link: "/ignis/",
+    logo: "logo-obsidian.svg",
     description: "Open and edit this Lab’s Obsidian vaults in your browser.",
   },
   "jupyter": {
@@ -34,13 +36,11 @@ const PROGRAM_DEFINITIONS = {
     logo: "logo-rshiny.svg",
     description: "Run Shiny applications for interactive dashboards. Useful for sharing data apps with your team.",
   },
-  "hermes_gateway": { displayName: "Hermes Gateway", hidden: true },
-  "hermes_dashboard": {
+  "hermes": {
     displayName: "Hermes",
     link: "/hermes/",
     logo: "logo-hermes.svg",
     description: "An agent workspace for managing sessions, skills, configurations, and plans.",
-    programs: ["hermes_gateway", "hermes_dashboard"],
   },
   "openclaw": {
     displayName: "OpenClaw",
